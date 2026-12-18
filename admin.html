@@ -552,6 +552,12 @@
                         </div>
 
                         <div>
+                            <label class="block text-xs font-bold text-slate-700 mb-1">Custo de Compra (Kwanzas)</label>
+                            <input type="number" id="new-prod-cost" min="0" step="50" value="0" placeholder="Quanto pagaste para comprar este produto" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <p class="text-[11px] text-slate-500 mt-1">Este valor é privado e serve para calcular o lucro estimado.</p>
+                        </div>
+
+                        <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1">Descrição do Produto</label>
                             <input type="text" id="new-prod-desc" placeholder="Ex: Cor preta, novo na caixa, entrega imediata..." class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
                         </div>
@@ -1208,6 +1214,9 @@ if (!cPhone) {
                 nome: item.name,
                 quantidade: item.orderQty,
                 preco: item.price,
+                custoUnitario: Number(item.cost || 0),
+                custoTotal: item.orderQty * Number(item.cost || 0),
+                custoRegistado: Number(item.cost || 0) > 0,
                 subtotal: item.orderQty * item.price
             })),
             total: total,
@@ -1590,7 +1599,12 @@ function renderAdminProducts() {
                         </div>
 
                         <div class="min-w-0 flex-1">
-                            <span class="text-[10px] font-bold uppercase text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">${p.category || 'Geral'}</span>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="text-[10px] font-bold uppercase text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">${p.category || 'Geral'}</span>
+                                ${Number(p.stock || 0) <= 0
+                                    ? '<span class="text-[10px] font-extrabold uppercase tracking-wide text-red-700 bg-red-100 border border-red-200 px-2 py-0.5 rounded">ESGOTADO</span>'
+                                    : '<span class="text-[10px] font-bold uppercase text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">DISPONÍVEL</span>'}
+                            </div>
                             <h4 class="font-bold text-slate-900 text-sm truncate mt-0.5">${p.name}</h4>
                             
                             <!-- Botão explícito com input file nativo sobreposto -->
@@ -1610,6 +1624,12 @@ function renderAdminProducts() {
                             <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Preço (Kz)</label>
                             <input type="number" value="${p.price}" min="0" step="50" 
                                    onchange="quickUpdateProduct(${p.id}, 'price', this.value)"
+                                   class="w-24 px-2.5 py-1.5 text-xs font-extrabold border border-slate-300 rounded-lg bg-white">
+                        </div>
+                        <div>
+                            <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Custo (Kz)</label>
+                            <input type="number" value="${Number(p.cost || 0)}" min="0" step="50"
+                                   onchange="quickUpdateProduct(${p.id}, 'cost', this.value)"
                                    class="w-24 px-2.5 py-1.5 text-xs font-extrabold border border-slate-300 rounded-lg bg-white">
                         </div>
                         <div>
@@ -1687,6 +1707,31 @@ const totalPago = encomendasPagas.reduce((soma, doc) =>
 const totalPorReceber = encomendasNaoPagas.reduce((soma, doc) =>
     soma + (Number(doc.data().total) || 0), 0);
 
+// Relatório de vendas: apenas encomendas pagas. O lucro usa o custo guardado no momento do pedido.
+const vendasPagas = encomendasPagas;
+const encomendasComCusto = vendasPagas.filter(doc =>
+    Array.isArray(doc.data().produtos) && doc.data().produtos.length > 0 && doc.data().produtos.every(item => item.custoRegistado === true)
+);
+const totalCustoConhecido = encomendasComCusto.reduce((soma, doc) => {
+    const linhas = doc.data().produtos;
+    return soma + linhas.reduce((sub, item) => sub + (Number(item.custoTotal) || 0), 0);
+}, 0);
+const totalVendasComCusto = encomendasComCusto.reduce((soma, doc) => soma + (Number(doc.data().total) || 0), 0);
+const vendasPorDia = {};
+const vendasPorMes = {};
+vendasPagas.forEach(doc => {
+    const d = doc.data();
+    const dataVenda = d.pagamentoAtualizadoEm?.toDate ? d.pagamentoAtualizadoEm.toDate() : (d.data?.toDate ? d.data.toDate() : null);
+    if (!dataVenda) return;
+    const dia = dataVenda.toLocaleDateString('pt-PT');
+    const mes = dataVenda.toLocaleDateString('pt-PT', {month:'long', year:'numeric'});
+    vendasPorDia[dia] = (vendasPorDia[dia] || 0) + (Number(d.total) || 0);
+    vendasPorMes[mes] = (vendasPorMes[mes] || 0) + (Number(d.total) || 0);
+});
+const lucroBrutoEstimado = Math.max(0, totalVendasComCusto - totalCustoConhecido);
+const linhasDia = Object.entries(vendasPorDia).slice(0,7).map(([dia, valor]) => `<div class="flex justify-between gap-2 text-xs py-1 border-b border-slate-100"><span>${dia}</span><strong>${formatKz(valor)}</strong></div>`).join('') || '<p class="text-xs text-slate-500">Ainda sem vendas pagas com data disponível.</p>';
+const linhasMes = Object.entries(vendasPorMes).slice(-6).reverse().map(([mes, valor]) => `<div class="flex justify-between gap-2 text-xs py-1 border-b border-slate-100"><span class="capitalize">${mes}</span><strong>${formatKz(valor)}</strong></div>`).join('') || '<p class="text-xs text-slate-500">Ainda sem vendas pagas com data disponível.</p>';
+
 // Painel de resumo
 const resumo = `
     <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
@@ -1747,6 +1792,22 @@ const resumo = `
     </div>
 `;
 
+const relatorioFinanceiro = `
+    <section class="bg-white border border-emerald-200 rounded-2xl p-4 mb-4 space-y-3">
+      <div><h4 class="font-extrabold text-slate-900 text-sm">Relatório Financeiro</h4>
+      <p class="text-xs text-slate-500">Vendas contabilizadas quando a encomenda é marcada como paga.</p></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="bg-emerald-50 rounded-xl p-3"><p class="text-xs text-emerald-700">Vendas pagas</p><p class="font-extrabold text-emerald-900">${formatKz(totalPago)}</p></div>
+        <div class="bg-blue-50 rounded-xl p-3"><p class="text-xs text-blue-700">Lucro bruto estimado*</p><p class="font-extrabold text-blue-900">${formatKz(lucroBrutoEstimado)}</p></div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div><h5 class="text-xs font-bold text-slate-700 mb-1">Vendas por dia (últimos registos)</h5>${linhasDia}</div>
+        <div><h5 class="text-xs font-bold text-slate-700 mb-1">Vendas por mês</h5>${linhasMes}</div>
+      </div>
+      <p class="text-[10px] text-slate-500">*O lucro considera apenas encomendas pagas em que todos os produtos tinham custo de compra preenchido. Pedidos antigos ou produtos sem custo registado não entram no cálculo do lucro.</p>
+    </section>
+`;
+
 // Filtrar encomendas pelo estado
 const encomendasFiltradas = filtroEstado === 'Arquivo'
     ? snapshot.docs.filter(doc => doc.data().estado === 'Entregue')
@@ -1798,7 +1859,7 @@ const filtros = `
 `;
 
 if (encomendasFiltradas.length === 0) {
-    container.innerHTML = resumo + filtros + `
+    container.innerHTML = resumo + relatorioFinanceiro + filtros + `
         <p class="text-center text-sm text-slate-500 py-8">
             Não existem encomendas neste estado.
         </p>
@@ -1806,7 +1867,7 @@ if (encomendasFiltradas.length === 0) {
     return;
 }
 
-container.innerHTML = resumo + filtros + encomendasFiltradas.map(doc => {
+container.innerHTML = resumo + relatorioFinanceiro + filtros + encomendasFiltradas.map(doc => {
             const pedido = doc.data();
 
             let dataFormatada = "Data não registada";
@@ -2200,6 +2261,7 @@ async function updateOrderStatus(orderId) {
             const name = document.getElementById('new-prod-name').value.trim();
             const category = document.getElementById('new-prod-category').value.trim() || "Geral";
             const price = parseInt(document.getElementById('new-prod-price').value, 10) || 0;
+            const cost = parseInt(document.getElementById('new-prod-cost').value, 10) || 0;
             const stock = parseInt(document.getElementById('new-prod-stock').value, 10) || 0;
             const description = document.getElementById('new-prod-desc').value.trim();
 
@@ -2208,6 +2270,7 @@ async function updateOrderStatus(orderId) {
                 name,
                 category,
                 price,
+                cost,
                 stock,
                 description,
                 image: tempNewProductImage || "https://placehold.co/300x300/1e293b/ffffff?text=" + encodeURIComponent(name.slice(0, 12)),

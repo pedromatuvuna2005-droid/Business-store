@@ -1675,6 +1675,18 @@ const entregues = snapshot.docs.filter(doc =>
     doc.data().estado === 'Entregue'
 ).length;
 
+// Resumo financeiro: só conta como venda o que foi marcado manualmente como pago.
+const totalValorEncomendas = snapshot.docs.reduce((soma, doc) =>
+    soma + (Number(doc.data().total) || 0), 0);
+const encomendasPagas = snapshot.docs.filter(doc =>
+    doc.data().pagamento === 'Pago');
+const encomendasNaoPagas = snapshot.docs.filter(doc =>
+    doc.data().pagamento !== 'Pago');
+const totalPago = encomendasPagas.reduce((soma, doc) =>
+    soma + (Number(doc.data().total) || 0), 0);
+const totalPorReceber = encomendasNaoPagas.reduce((soma, doc) =>
+    soma + (Number(doc.data().total) || 0), 0);
+
 // Painel de resumo
 const resumo = `
     <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
@@ -1705,14 +1717,44 @@ const resumo = `
         </div>
 
     </div>
+
+    <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-4 space-y-3">
+        <div>
+            <h4 class="font-extrabold text-slate-900 text-sm">Resumo financeiro</h4>
+            <p class="text-xs text-slate-500 mt-1">As vendas só entram no total recebido depois de marcares a encomenda como paga.</p>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="bg-emerald-50 rounded-xl p-3">
+                <p class="text-xs text-emerald-700 font-semibold">Total recebido</p>
+                <p class="text-base sm:text-lg font-extrabold text-emerald-800">${formatKz(totalPago)}</p>
+                <p class="text-xs text-emerald-700">${encomendasPagas.length} paga(s)</p>
+            </div>
+            <div class="bg-amber-50 rounded-xl p-3">
+                <p class="text-xs text-amber-700 font-semibold">Por receber</p>
+                <p class="text-base sm:text-lg font-extrabold text-amber-800">${formatKz(totalPorReceber)}</p>
+                <p class="text-xs text-amber-700">${encomendasNaoPagas.length} não paga(s)</p>
+            </div>
+            <div class="bg-slate-100 rounded-xl p-3">
+                <p class="text-xs text-slate-600 font-semibold">Valor de todas</p>
+                <p class="text-base sm:text-lg font-extrabold text-slate-800">${formatKz(totalValorEncomendas)}</p>
+            </div>
+            <div class="bg-blue-50 rounded-xl p-3">
+                <p class="text-xs text-blue-700 font-semibold">Encomendas</p>
+                <p class="text-base sm:text-lg font-extrabold text-blue-800">${totalEncomendas}</p>
+                <p class="text-xs text-blue-700">${encomendasPagas.length} paga(s)</p>
+            </div>
+        </div>
+    </div>
 `;
 
 // Filtrar encomendas pelo estado
-const encomendasFiltradas = filtroEstado === 'Todos'
-    ? snapshot.docs
-    : snapshot.docs.filter(doc =>
-        (doc.data().estado || 'Pendente') === filtroEstado
-    );
+const encomendasFiltradas = filtroEstado === 'Arquivo'
+    ? snapshot.docs.filter(doc => doc.data().estado === 'Entregue')
+    : filtroEstado === 'Todos'
+        ? snapshot.docs.filter(doc => doc.data().estado !== 'Entregue')
+        : snapshot.docs.filter(doc =>
+            (doc.data().estado || 'Pendente') === filtroEstado
+        );
 
 // Botões dos filtros
 const filtros = `
@@ -1738,12 +1780,21 @@ const filtros = `
             Em preparação
         </button>
 
-        <button onclick="loadAdminOrders('Entregue')"
-            class="px-3 py-2 rounded-xl text-xs font-bold ${filtroEstado === 'Entregue' ? 'bg-emerald-600 text-white' : 'bg-emerald-100 text-emerald-700'}">
-            Entregues
+        <button onclick="loadAdminOrders('Arquivo')"
+            class="px-3 py-2 rounded-xl text-xs font-bold ${filtroEstado === 'Arquivo' ? 'bg-emerald-600 text-white' : 'bg-emerald-100 text-emerald-700'}">
+            Registo de entregues
         </button>
 
     </div>
+    ${filtroEstado === 'Arquivo' ? `
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-4">
+            <p class="text-xs text-emerald-900">Aqui ficam guardadas as encomendas que já foram entregues.</p>
+            <button type="button" onclick="clearDeliveredOrders()"
+                class="px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold">
+                Limpar registo
+            </button>
+        </div>
+    ` : ''}
 `;
 
 if (encomendasFiltradas.length === 0) {
@@ -1791,6 +1842,7 @@ container.innerHTML = resumo + filtros + encomendasFiltradas.map(doc => {
             `).join('');
 
             const estadoAtual = pedido.estado || 'Pendente';
+            const pagamentoAtual = pedido.pagamento === 'Pago' ? 'Pago' : 'Não pago';
 
             return `
                 <div class="border border-slate-200 rounded-2xl p-4 bg-white space-y-3">
@@ -1864,6 +1916,28 @@ ${pedido.telefone ? `
                         Total: ${formatKz(pedido.total || 0)}
                     </div>
 
+                    <div class="rounded-xl border ${pagamentoAtual === 'Pago' ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'} p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-xs font-bold ${pagamentoAtual === 'Pago' ? 'text-emerald-800' : 'text-amber-800'}">PAGAMENTO</p>
+                            <p class="text-sm font-extrabold ${pagamentoAtual === 'Pago' ? 'text-emerald-700' : 'text-amber-700'}">${pagamentoAtual}</p>
+                        </div>
+                        ${pagamentoAtual !== 'Pago' ? `
+                            <button type="button" onclick="markOrderAsPaid('${doc.id}')"
+                                class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg px-4 py-2.5 text-xs">
+                                Marcar como Pago
+                            </button>
+                        ` : `
+                            <span class="text-xs font-bold text-emerald-700">✓ Pagamento confirmado</span>
+                        `}
+                    </div>
+
+                    ${estadoAtual === 'Entregue' ? `
+                        <button type="button" onclick="deleteArchivedOrder('${doc.id}')"
+                            class="w-full border border-red-200 text-red-600 hover:bg-red-50 font-bold rounded-xl p-2.5 text-xs">
+                            Apagar este registo
+                        </button>
+                    ` : ''}
+
                     <div class="border-t border-slate-100 pt-3 space-y-2">
 
                         <label class="text-xs font-bold text-slate-700">
@@ -1906,6 +1980,102 @@ ${pedido.telefone ? `
 }
 
 
+// Marcar uma encomenda como paga (ação manual do administrador).
+async function markOrderAsPaid(orderId) {
+    if (!auth.currentUser) {
+        alert("Inicia sessão como administrador para continuar.");
+        return;
+    }
+
+    if (!confirm("Confirmas que recebeste o pagamento desta encomenda?")) return;
+
+    try {
+        const ref = db.collection("encomendas").doc(orderId);
+        const doc = await ref.get();
+
+        if (!doc.exists) {
+            alert("Esta encomenda não foi encontrada.");
+            return;
+        }
+
+        if (doc.data().pagamento === "Pago") {
+            alert("Esta encomenda já está marcada como paga.");
+            await loadAdminOrders();
+            return;
+        }
+
+        await ref.update({
+            pagamento: "Pago",
+            pagamentoAtualizadoEm: firebase.firestore.FieldValue.serverTimestamp()
+        });
+
+        alert("Pagamento confirmado com sucesso!");
+        await loadAdminOrders();
+    } catch (error) {
+        console.error("Erro ao confirmar pagamento:", error);
+        alert("Não foi possível confirmar o pagamento. Verifica a ligação e as permissões.");
+    }
+}
+
+// Apagar um registo do histórico de entregas (ação permanente).
+async function deleteArchivedOrder(orderId) {
+    if (!auth.currentUser) {
+        alert("Inicia sessão como administrador para continuar.");
+        return;
+    }
+    if (!confirm("Queres apagar definitivamente este registo de entrega?")) return;
+
+    try {
+        const ref = db.collection("encomendas").doc(orderId);
+        const doc = await ref.get();
+        if (!doc.exists || doc.data().estado !== "Entregue") {
+            alert("Este registo não existe ou já não está no arquivo.");
+            await loadAdminOrders('Arquivo');
+            return;
+        }
+        await ref.delete();
+        await loadAdminOrders('Arquivo');
+    } catch (error) {
+        console.error("Erro ao apagar registo:", error);
+        alert("Não foi possível apagar o registo. Verifica a ligação e as permissões.");
+    }
+}
+
+// Limpar apenas as encomendas entregues; os pedidos ativos não são afetados.
+async function clearDeliveredOrders() {
+    if (!auth.currentUser) {
+        alert("Inicia sessão como administrador para continuar.");
+        return;
+    }
+    if (!confirm("Tens a certeza de que queres apagar TODOS os registos de entregas? Esta ação não pode ser desfeita.")) return;
+
+    try {
+        const snapshot = await db.collection("encomendas")
+            .where("estado", "==", "Entregue")
+            .get();
+
+        if (snapshot.empty) {
+            alert("O registo já está vazio.");
+            await loadAdminOrders('Arquivo');
+            return;
+        }
+
+        // O Firestore permite até 500 operações por lote.
+        const docs = snapshot.docs;
+        for (let i = 0; i < docs.length; i += 450) {
+            const batch = db.batch();
+            docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+            await batch.commit();
+        }
+
+        await loadAdminOrders('Arquivo');
+        alert("Registo de entregas limpo com sucesso.");
+    } catch (error) {
+        console.error("Erro ao limpar registo:", error);
+        alert("Não foi possível limpar o registo. Verifica a ligação e as permissões.");
+    }
+}
+
 // Atualizar estado da encomenda
 async function updateOrderStatus(orderId) {
     const select = document.getElementById(`estado-${orderId}`);
@@ -1942,7 +2112,9 @@ async function updateOrderStatus(orderId) {
 
         await ref.update(atualizacao);
 
-        alert("Estado da encomenda atualizado com sucesso!");
+        alert(novoEstado === "Entregue"
+            ? "Entrega registada! A encomenda foi movida para o registo."
+            : "Estado da encomenda atualizado com sucesso!");
         await loadAdminOrders();
 
     } catch (error) {
@@ -2154,23 +2326,55 @@ function handleStoreLogoFile(input) {
                 });
         }
 
-        // Exportar Catálogo HTML Standalone já com todas as fotos da galeria e WhatsApp embutidos
-        function exportStandaloneCustomerHTML() {
+        // Exportar uma versão exclusivamente para o cliente, sem ferramentas de administração
+        async function exportStandaloneCustomerHTML() {
             try {
                 const cleanProducts = products.map(({ selected, orderQty, ...rest }) => rest);
-                let fullHTML = document.documentElement.outerHTML;
+                const parser = new DOMParser();
+                const exportedDoc = parser.parseFromString(document.documentElement.outerHTML, 'text/html');
 
-                // Substituir os dados padrão embutidos pelos dados atuais do vendedor
+                // Remover do ficheiro do cliente todos os acessos e painéis administrativos
+                exportedDoc.querySelector('[onclick="requestOpenAdmin()"]')?.remove();
+                ['admin-modal', 'login-modal', 'pin-modal'].forEach(id => exportedDoc.getElementById(id)?.remove());
+
+                // O catálogo descarregado deve abrir como página de cliente, sem título de administração
+                exportedDoc.title = storeSettings.storeName || 'Catálogo Online';
+                const description = exportedDoc.querySelector('meta[name="description"]');
+                if (description) description.content = 'Catálogo online. Consulte os produtos e faça a sua encomenda.';
+
+                let fullHTML = '<!DOCTYPE html>\n' + exportedDoc.documentElement.outerHTML;
+
+                // Embutir os dados atuais da loja e os produtos no próprio HTML
                 fullHTML = fullHTML.replace(
                     /const EMBEDDED_DEFAULT_SETTINGS = \{[\s\S]*?\};/,
                     `const EMBEDDED_DEFAULT_SETTINGS = ${JSON.stringify(storeSettings, null, 4)};`
                 );
                 fullHTML = fullHTML.replace(
-                    /const EMBEDDED_DEFAULT_PRODUCTS = \[[\s\S]*?\];/,
+                    /const EMBEDDED_DEFAULT_PRODUCTS = \[([\s\S]*?)\];/,
                     `const EMBEDDED_DEFAULT_PRODUCTS = ${JSON.stringify(cleanProducts, null, 4)};`
                 );
 
-                const blob = new Blob(["<!DOCTYPE html>\n" + fullHTML], { type: 'text/html;charset=utf-8' });
+                // Tentar incorporar o logótipo para que também apareça quando o cliente abrir só este ficheiro
+                const logo = exportedDoc.getElementById('display-store-logo');
+                if (logo && logo.getAttribute('src') && !logo.getAttribute('src').startsWith('data:')) {
+                    try {
+                        const response = await fetch(logo.src);
+                        if (response.ok) {
+                            const blob = await response.blob();
+                            const dataUrl = await new Promise((resolve, reject) => {
+                                const reader = new FileReader();
+                                reader.onload = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            });
+                            fullHTML = fullHTML.replace(logo.getAttribute('src'), dataUrl);
+                        }
+                    } catch (logoError) {
+                        console.warn('Não foi possível incorporar o logótipo; será mantido o caminho original.', logoError);
+                    }
+                }
+
+                const blob = new Blob([fullHTML], { type: 'text/html;charset=utf-8' });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
@@ -2178,10 +2382,11 @@ function handleStoreLogoFile(input) {
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-                showFeedback("Catálogo Exportado!", "O ficheiro pronto para os clientes foi descarregado com todas as tuas fotos, preços e número de WhatsApp.", "success");
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                showFeedback('Catálogo do Cliente Exportado!', 'Foi criado um HTML apenas para os clientes, sem botão nem painel de administrador, mantendo o catálogo e o modo claro/escuro.', 'success');
             } catch (err) {
-                showFeedback("Erro ao Exportar", "Não foi possível gerar o ficheiro HTML.", "error");
+                console.error('Erro ao exportar catálogo do cliente:', err);
+                showFeedback('Erro ao Exportar', 'Não foi possível gerar o ficheiro HTML do cliente.', 'error');
             }
         }
 

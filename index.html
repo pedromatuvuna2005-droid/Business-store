@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pt-PT">
 <head>
@@ -433,9 +434,11 @@ const auth = firebase.auth();
         let activeCategory = "Todos";
         let searchQuery = "";
         let tempNewProductImage = "";
+        let catalogRealtimeUnsubscribe = null;
 
    window.onload = async function () {
     await loadState();
+    startCatalogRealtimeSync();
 
     auth.onAuthStateChanged(function(user) {
         if (user) {
@@ -508,6 +511,52 @@ async function loadState() {
             "error"
         );
     }
+}
+
+// Mantém o catálogo sincronizado com o mesmo documento usado pelo administrador.
+// As alterações feitas no painel aparecem aqui sem ser necessário descarregar outro HTML.
+function startCatalogRealtimeSync() {
+    if (catalogRealtimeUnsubscribe) return;
+
+    const catalogRef = db.collection("produtos").doc("XcAJaLYHlLZvNEKjD16X");
+    catalogRealtimeUnsubscribe = catalogRef.onSnapshot(function(snapshot) {
+        if (!snapshot.exists) return;
+
+        const cloudData = snapshot.data() || {};
+
+        if (cloudData.settings && typeof cloudData.settings === "object") {
+            storeSettings = {
+                ...EMBEDDED_DEFAULT_SETTINGS,
+                ...cloudData.settings
+            };
+            localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(storeSettings));
+            applySettingsToUI();
+        }
+
+        if (Array.isArray(cloudData.items)) {
+            const previousById = new Map(products.map(item => [String(item.id), item]));
+            products = cloudData.items.map(item => {
+                const previous = previousById.get(String(item.id));
+                const stock = Math.max(0, Number(item.stock) || 0);
+                const previousQty = previous ? Number(previous.orderQty) || 1 : 1;
+                return {
+                    ...item,
+                    selected: stock > 0 && Boolean(previous && previous.selected),
+                    orderQty: stock > 0 ? Math.min(Math.max(1, previousQty), stock) : 0
+                };
+            });
+            localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(
+                products.map(({ selected, orderQty, ...item }) => item)
+            ));
+        }
+
+        renderCategories();
+        renderCatalog();
+        updateOrderSummary();
+        if (typeof renderAdminProducts === "function") renderAdminProducts();
+    }, function(error) {
+        console.error("Erro na sincronização em tempo real do catálogo:", error);
+    });
 }
 
      function persistProducts() {
@@ -640,7 +689,7 @@ if (logo && storeSettings.logo) {
                                 <!-- Preço e Estoque no Telemóvel -->
                                 <div class="mt-2 md:hidden flex flex-wrap items-center gap-2">
                                     <span class="font-extrabold text-emerald-700 dark:text-emerald-300 text-sm">${formatKz(product.price)}</span>
-                                    <span class="text-[11px] px-2 py-0.5 rounded-full font-bold ${isOut ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald'}">
+                                    <span class="text-[11px] px-2 py-0.5 rounded-full font-bold ${isOut ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-800 dark:text-white dark:border-emerald-700'}">
                                         ${isOut ? 'Esgotado' : `Disponível: ${product.stock} un.`}
                                     </span>
                                 </div>
@@ -654,7 +703,7 @@ if (logo && storeSettings.logo) {
 
                         <!-- Estoque (Desktop) -->
                         <div class="hidden md:flex md:col-span-2 justify-center">
-                            <span class="text-xs px-2.5 py-1 rounded-full font-bold ${isOut ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-100 dark:text-emerald-700'}">
+                            <span class="text-xs px-2.5 py-1 rounded-full font-bold ${isOut ? 'bg-red-100 text-red-700' : 'bg-emerald-100 text-emerald-800 border border-emerald-200 dark:bg-emerald-800 dark:text-white dark:border-emerald-700'}">
                                 ${isOut ? 'Esgotado (0)' : `Disponível: ${product.stock} un.`}
                             </span>
                         </div>
@@ -841,12 +890,15 @@ if (!cPhone) {
         const cleanPhone = (storeSettings.whatsapp || "").replace(/\D/g, '');
         const encoded = encodeURIComponent(msg);
 
+        // Link universal do WhatsApp: em telemóveis abre a aplicação instalada;
+        // se não estiver instalada, o sistema apresenta a alternativa disponível.
         const waHref = cleanPhone.length >= 9
-            ? `https://web.whatsapp.com/send?phone=${cleanPhone}&text=${encoded}`
-            : `https://web.whatsapp.com/send?text=${encoded}`;
+            ? `https://wa.me/${cleanPhone}?text=${encoded}`
+            : `https://wa.me/?text=${encoded}`;
 
         const anchor = document.getElementById('direct-whatsapp-link');
         anchor.setAttribute('href', waHref);
+        anchor.removeAttribute('target');
         anchor.click();
 
     } catch (error) {
